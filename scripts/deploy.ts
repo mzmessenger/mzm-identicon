@@ -2125,7 +2125,7 @@ export async function readCloudflareTargetState(
   }
 
   const accountPath = `/accounts/${encodeURIComponent(accountId)}`
-  const workerPath = `${accountPath}/workers/scripts/${encodeURIComponent(EXPECTED_WORKER)}`
+  const workerScriptPath = `${accountPath}/workers/scripts/${encodeURIComponent(EXPECTED_WORKER)}`
   const domainReadback = await cloudflarePages(
     cloudflareUrl(`${accountPath}/workers/domains`, {
       environment: 'production',
@@ -2162,26 +2162,51 @@ export async function readCloudflareTargetState(
     )
   }
 
-  const subdomainPayload = await cloudflareGet(
-    cloudflareUrl(`${workerPath}/subdomain`),
+  const workerSettingsPayload = await cloudflareGet(
+    cloudflareUrl(
+      `${accountPath}/workers/workers/${encodeURIComponent(EXPECTED_WORKER)}`
+    ),
     apiToken,
     fetcher,
     context,
-    'worker-subdomain'
+    'worker-settings'
   )
-  readbacks.workerSubdomain = [normalizedCloudflareEnvelope(subdomainPayload)]
   if (
-    !isObject(subdomainPayload.result) ||
-    subdomainPayload.result.enabled !== false ||
-    subdomainPayload.result.previews_enabled !== false
+    !isObject(workerSettingsPayload.result) ||
+    workerSettingsPayload.result.name !== EXPECTED_WORKER
   ) {
+    fail('Cloudflare Worker identity does not match the expected Worker')
+  }
+  const workerSettings = workerSettingsPayload.result
+  if (!isObject(workerSettings.subdomain)) {
+    fail('Cloudflare Worker subdomain settings are missing')
+  }
+  const subdomain = workerSettings.subdomain
+  const workersDevEnabled = subdomain.enabled ?? false
+  const previewUrlsEnabled = subdomain.previews_enabled ?? false
+  if (
+    typeof workersDevEnabled !== 'boolean' ||
+    typeof previewUrlsEnabled !== 'boolean'
+  ) {
+    fail('Cloudflare Worker subdomain settings contain invalid exposure flags')
+  }
+  if (workersDevEnabled || previewUrlsEnabled) {
     fail(
       'Cloudflare Worker workers.dev or preview exposure is not confirmed disabled'
     )
   }
+  readbacks.workerSettings = [
+    {
+      name: workerSettings.name,
+      subdomain: {
+        enabled: workersDevEnabled,
+        previews_enabled: previewUrlsEnabled
+      }
+    }
+  ]
 
   const secretResult = await cloudflareListWithOptionalPagination(
-    cloudflareUrl(`${workerPath}/secrets`),
+    cloudflareUrl(`${workerScriptPath}/secrets`),
     apiToken,
     fetcher,
     'Worker secret-name',

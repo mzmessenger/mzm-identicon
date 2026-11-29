@@ -38,6 +38,8 @@ type PreflightOptions = {
   zoneAccountId?: string
   workersDevEnabled?: boolean
   previewUrlsEnabled?: boolean
+  workerName?: string
+  workerSubdomain?: Record<string, unknown> | null
   secretName?: string
   domainEnvironment?: string
   domainEnabled?: boolean
@@ -117,12 +119,17 @@ function cloudflareFetcher(options: PreflightOptions = {}): typeof fetch {
           }
         ])
         break
-      case `/client/v4/accounts/${accountId}/workers/scripts/mzm-identicon/subdomain`:
+      case `/client/v4/accounts/${accountId}/workers/workers/mzm-identicon`:
         body = {
           success: true,
           result: {
-            enabled: options.workersDevEnabled ?? false,
-            previews_enabled: options.previewUrlsEnabled ?? false
+            name: options.workerName ?? 'mzm-identicon',
+            subdomain: Object.hasOwn(options, 'workerSubdomain')
+              ? options.workerSubdomain
+              : {
+                  enabled: options.workersDevEnabled ?? false,
+                  previews_enabled: options.previewUrlsEnabled ?? false
+                }
           }
         }
         break
@@ -272,12 +279,23 @@ describe('route-free deploy configuration', () => {
 
 describe('Cloudflare production preflight', () => {
   it('binds the live zone, Custom Domain, disabled exposure, and secret names to the target', async () => {
+    const requestedPaths: string[] = []
+    const baseFetcher = cloudflareFetcher()
     const state = await readCloudflareTargetState(
       accountId,
       'fixture-token',
-      cloudflareFetcher()
+      async (input, init) => {
+        requestedPaths.push(new URL(String(input)).pathname)
+        return baseFetcher(input, init)
+      }
     )
 
+    expect(requestedPaths).toContain(
+      `/client/v4/accounts/${accountId}/workers/workers/mzm-identicon`
+    )
+    expect(requestedPaths).not.toContain(
+      `/client/v4/accounts/${accountId}/workers/scripts/mzm-identicon/subdomain`
+    )
     expect(state).toMatchObject({
       accountId,
       zoneId,
@@ -378,6 +396,51 @@ describe('Cloudflare production preflight', () => {
         cloudflareFetcher({ secretName: 'MZM_IDENTICON_RELEASE_SHA' })
       )
     ).rejects.toThrow(/conflicts/i)
+  })
+
+  it('requires the Beta Worker response to identify the exact target Worker', async () => {
+    await expect(
+      readCloudflareTargetState(
+        accountId,
+        'fixture-token',
+        cloudflareFetcher({ workerName: 'other-worker' })
+      )
+    ).rejects.toThrow(/Worker identity/i)
+  })
+
+  it('treats missing or null Beta exposure flags as disabled', async () => {
+    for (const workerSubdomain of [
+      {},
+      { enabled: null, previews_enabled: null }
+    ]) {
+      await expect(
+        readCloudflareTargetState(
+          accountId,
+          'fixture-token',
+          cloudflareFetcher({ workerSubdomain })
+        )
+      ).resolves.toMatchObject({
+        workersDevEnabled: false,
+        previewUrlsEnabled: false
+      })
+    }
+  })
+
+  it('rejects a missing Beta subdomain object or malformed exposure flags', async () => {
+    await expect(
+      readCloudflareTargetState(
+        accountId,
+        'fixture-token',
+        cloudflareFetcher({ workerSubdomain: null })
+      )
+    ).rejects.toThrow(/subdomain/i)
+    await expect(
+      readCloudflareTargetState(
+        accountId,
+        'fixture-token',
+        cloudflareFetcher({ workerSubdomain: { enabled: 'false' } })
+      )
+    ).rejects.toThrow(/subdomain/i)
   })
 
   it('refuses API reads when Node TLS certificate validation is disabled', async () => {

@@ -6,6 +6,7 @@
 
 - `wrangler deploy`やroute/DNS変更を使わず、`scripts/deploy.ts` wrapperだけを実行します。
 - wrapperは昇格前に対象Account、Worker Custom Domain、exposure、secret名を読み戻し、昇格後に同じ状態とactive Deploymentを再確認します。不一致や読取失敗時は停止します。
+- Worker exposureは`GET /accounts/{account_id}/workers/workers/{worker_id}`で読み戻します。`result.name`が対象Workerと一致し、`result.subdomain`がobjectであることを確認します。`enabled`と`previews_enabled`の欠落/nullはfalseとして扱い、不正型やsubdomain object欠落は拒否します。旧`/workers/scripts/{name}/subdomain` endpointだけのread-backは採用しません。
 - Version-only flowはZone Routes/DNSを読みませんし変更もしません。route/DNSを変更する必要がある場合は別の明示承認と手順が必要です。
 - `CLOUDFLARE_ACCOUNT_ID`と`CLOUDFLARE_API_TOKEN`は承認済み1Password service accountから`op run`で解決します。値、`op://`実値、account ID、Version ID、deployログを公開・保存しないでください。
 - production credentialをCI、install、test、lint、audit、dry-runへ渡さないでください。
