@@ -169,14 +169,60 @@ describe('route-free deploy configuration', () => {
     )
   })
 
-  it('rejects nested route keys after stripping top-level routes', () => {
-    expect(() =>
-      buildRouteFreeConfig(
-        '{"name":"mzm-identicon","main":"src/index.ts","routes":[],"env":{"preview":{"routes":[]}}}',
-        accountId,
-        repositoryRoot
-      )
-    ).toThrow(/nested.*route|route.*nested/i)
+  it('removes routing and named-environment exposure keys recursively', () => {
+    const config = buildRouteFreeConfig(
+      JSON.stringify({
+        name: 'mzm-identicon',
+        main: 'src/index.ts',
+        route: 'legacy-route',
+        routes: [{ pattern: 'legacy.example', custom_domain: true }],
+        custom_domain: true,
+        custom_domains: ['legacy.example'],
+        workers_dev: true,
+        preview_urls: true,
+        env: {
+          preview: {
+            route: 'preview-route',
+            routes: [{ pattern: 'preview.example', custom_domain: true }],
+            custom_domain: true,
+            custom_domains: ['preview.example'],
+            workers_dev: true,
+            preview_urls: true,
+            vars: {
+              PRESERVED: 'yes',
+              route: 'runtime variable',
+              preview_urls: 'runtime variable'
+            }
+          }
+        },
+        extra: {
+          nested: {
+            custom_domain: true,
+            custom_domains: ['nested.example'],
+            keep: 'yes'
+          }
+        }
+      }),
+      accountId,
+      repositoryRoot
+    )
+
+    expect(config.route).toBeUndefined()
+    expect(config.routes).toBeUndefined()
+    expect(config.custom_domain).toBeUndefined()
+    expect(config.custom_domains).toBeUndefined()
+    expect(config.workers_dev).toBe(false)
+    expect(config.preview_urls).toBe(false)
+    expect(config.env).toEqual({
+      preview: {
+        vars: {
+          PRESERVED: 'yes',
+          route: 'runtime variable',
+          preview_urls: 'runtime variable'
+        }
+      }
+    })
+    expect(config.extra).toEqual({ nested: { keep: 'yes' } })
   })
 
   it('requires explicit disabled exposure flags for a credential-free dry-run', () => {

@@ -346,10 +346,81 @@ export function assertExposureReadback(
   }
 }
 
-function assertNoNestedRouteKeys(value: JsonValue, currentPath: string): void {
+const ROUTING_CONFIG_KEYS = new Set([
+  'route',
+  'routes',
+  'custom_domain',
+  'custom_domains'
+])
+const NAMED_ENVIRONMENT_EXPOSURE_KEYS = new Set(['workers_dev', 'preview_urls'])
+
+function cloneRouteFreeConfig(value: JsonValue, namedEnvironment = false) {
+  if (Array.isArray(value)) {
+    const cloned: JsonValue[] = []
+    for (const child of value) {
+      cloned.push(cloneRouteFreeConfig(child, namedEnvironment))
+    }
+    return cloned
+  }
+  if (!isObject(value)) {
+    return value
+  }
+
+  const result: JsonObject = Object.create(null)
+  for (const [key, child] of Object.entries(value)) {
+    if (
+      ROUTING_CONFIG_KEYS.has(key) ||
+      (namedEnvironment && NAMED_ENVIRONMENT_EXPOSURE_KEYS.has(key))
+    ) {
+      continue
+    }
+    if (key === 'vars') {
+      Object.defineProperty(result, key, {
+        configurable: true,
+        enumerable: true,
+        value: child,
+        writable: true
+      })
+      continue
+    }
+    if (key === 'env' && isObject(child)) {
+      const environments: JsonObject = Object.create(null)
+      for (const [environmentName, environmentConfig] of Object.entries(
+        child
+      )) {
+        Object.defineProperty(environments, environmentName, {
+          configurable: true,
+          enumerable: true,
+          value: cloneRouteFreeConfig(environmentConfig, true),
+          writable: true
+        })
+      }
+      Object.defineProperty(result, key, {
+        configurable: true,
+        enumerable: true,
+        value: environments,
+        writable: true
+      })
+      continue
+    }
+    Object.defineProperty(result, key, {
+      configurable: true,
+      enumerable: true,
+      value: cloneRouteFreeConfig(child),
+      writable: true
+    })
+  }
+  return result
+}
+
+function assertRouteFreeConfig(
+  value: JsonValue,
+  currentPath: string,
+  namedEnvironment = false
+): void {
   if (Array.isArray(value)) {
     value.forEach((child, index) =>
-      assertNoNestedRouteKeys(child, `${currentPath}[${index}]`)
+      assertRouteFreeConfig(child, `${currentPath}[${index}]`, namedEnvironment)
     )
     return
   }
@@ -357,12 +428,32 @@ function assertNoNestedRouteKeys(value: JsonValue, currentPath: string): void {
     return
   }
   for (const [key, child] of Object.entries(value)) {
-    if (key === 'route' || key === 'routes') {
+    if (ROUTING_CONFIG_KEYS.has(key)) {
       fail(
-        `nested route key ${JSON.stringify(`${currentPath}.${key}`)} is not allowed`
+        `route-free config contains routing key ${JSON.stringify(`${currentPath}.${key}`)}`
       )
     }
-    assertNoNestedRouteKeys(child, `${currentPath}.${key}`)
+    if (namedEnvironment && NAMED_ENVIRONMENT_EXPOSURE_KEYS.has(key)) {
+      fail(
+        `route-free config contains named-environment exposure override ${JSON.stringify(`${currentPath}.${key}`)}`
+      )
+    }
+    if (key === 'vars') {
+      continue
+    }
+    if (key === 'env' && isObject(child)) {
+      for (const [environmentName, environmentConfig] of Object.entries(
+        child
+      )) {
+        assertRouteFreeConfig(
+          environmentConfig,
+          `${currentPath}.env.${environmentName}`,
+          true
+        )
+      }
+      continue
+    }
+    assertRouteFreeConfig(child, `${currentPath}.${key}`)
   }
 }
 
@@ -385,10 +476,12 @@ export function buildRouteFreeConfig(
   if (parsed.account_id !== undefined && parsed.account_id !== accountId) {
     fail('CLOUDFLARE_ACCOUNT_ID does not match wrangler.jsonc account_id')
   }
-  const config: JsonObject = { ...parsed }
-  delete config.route
-  delete config.routes
-  assertNoNestedRouteKeys(config, '$')
+  const routeFreeConfig = cloneRouteFreeConfig(parsed)
+  if (!isObject(routeFreeConfig)) {
+    fail('route-free wrangler config must remain a JSON object')
+  }
+  const config = routeFreeConfig
+  assertRouteFreeConfig(config, '$')
 
   if (typeof config.main !== 'string') {
     fail('wrangler.jsonc main must be a path string')
